@@ -29,7 +29,8 @@ class SnakeGamePage extends StatefulWidget {
   State<SnakeGamePage> createState() => _SnakeGamePageState();
 }
 
-class _SnakeGamePageState extends State<SnakeGamePage> {
+class _SnakeGamePageState extends State<SnakeGamePage>
+    with SingleTickerProviderStateMixin {
   static const int boardWidth = 100;
   static const int boardHeight = 140;
   static const int initialLength = 10;
@@ -43,13 +44,24 @@ class _SnakeGamePageState extends State<SnakeGamePage> {
 
   Timer? _gameTimer;
   Timer? _foodSpawnTimer;
+  late final AnimationController _explosionController;
+  Point<double>? _explosionCenter;
 
   bool _gameOver = false;
   int _growthPending = 0;
+  String _gameOverReason = '';
 
   @override
   void initState() {
     super.initState();
+    _explosionController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 420),
+    )..addListener(() {
+        if (mounted) {
+          setState(() {});
+        }
+      });
     _startGame();
   }
 
@@ -57,6 +69,7 @@ class _SnakeGamePageState extends State<SnakeGamePage> {
   void dispose() {
     _gameTimer?.cancel();
     _foodSpawnTimer?.cancel();
+    _explosionController.dispose();
     super.dispose();
   }
 
@@ -73,6 +86,10 @@ class _SnakeGamePageState extends State<SnakeGamePage> {
     _foodTopLeft = null;
     _gameOver = false;
     _growthPending = 0;
+    _gameOverReason = '';
+    _explosionCenter = null;
+    _explosionController.stop();
+    _explosionController.reset();
 
     _gameTimer?.cancel();
     _foodSpawnTimer?.cancel();
@@ -130,11 +147,13 @@ class _SnakeGamePageState extends State<SnakeGamePage> {
     };
 
     if (_hitsWall(nextHead)) {
-      setState(() {
-        _gameOver = true;
-      });
-      _gameTimer?.cancel();
-      _foodSpawnTimer?.cancel();
+      _triggerWallExplosion(nextHead);
+      _stopGame('Столкновение со стеной');
+      return;
+    }
+
+    if (_hitsSelf(nextHead)) {
+      _stopGame('Столкновение с телом змеи');
       return;
     }
 
@@ -175,6 +194,35 @@ class _SnakeGamePageState extends State<SnakeGamePage> {
     return p.x < 0 || p.y < 0 || p.x >= boardWidth || p.y >= boardHeight;
   }
 
+  bool _hitsSelf(Point<int> nextHead) {
+    final body = _growthPending > 0 ? _snake : _snake.take(_snake.length - 1);
+    for (final segment in body) {
+      if (segment == nextHead) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  void _stopGame(String reason) {
+    setState(() {
+      _gameOver = true;
+      _gameOverReason = reason;
+    });
+    _gameTimer?.cancel();
+    _foodSpawnTimer?.cancel();
+  }
+
+  void _triggerWallExplosion(Point<int> wallPoint) {
+    final clampedX = wallPoint.x.clamp(0, boardWidth - 1).toDouble() + 0.5;
+    final clampedY = wallPoint.y.clamp(0, boardHeight - 1).toDouble() + 0.5;
+    _explosionCenter = Point<double>(clampedX, clampedY);
+    _explosionController
+      ..stop()
+      ..reset()
+      ..forward();
+  }
+
   void _onSwipe(DragUpdateDetails details) {
     final dx = details.delta.dx;
     final dy = details.delta.dy;
@@ -211,16 +259,31 @@ class _SnakeGamePageState extends State<SnakeGamePage> {
                   aspectRatio: boardWidth / boardHeight,
                   child: GestureDetector(
                     onPanUpdate: _onSwipe,
-                    child: Container(
+                    child: ColoredBox(
                       color: Colors.black,
-                      child: CustomPaint(
-                        painter: _SnakePainter(
-                          snake: _snake,
-                          foodTopLeft: _foodTopLeft,
-                          foodSize: foodSize,
-                          boardWidth: boardWidth,
-                          boardHeight: boardHeight,
-                        ),
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          CustomPaint(
+                            painter: _SnakePainter(
+                              snake: _snake,
+                              foodTopLeft: _foodTopLeft,
+                              foodSize: foodSize,
+                              boardWidth: boardWidth,
+                              boardHeight: boardHeight,
+                            ),
+                          ),
+                          if (_explosionCenter != null &&
+                              _explosionController.value < 1)
+                            CustomPaint(
+                              painter: _ExplosionPainter(
+                                center: _explosionCenter!,
+                                progress: _explosionController.value,
+                                boardWidth: boardWidth,
+                                boardHeight: boardHeight,
+                              ),
+                            ),
+                        ],
                       ),
                     ),
                   ),
@@ -236,6 +299,10 @@ class _SnakeGamePageState extends State<SnakeGamePage> {
                       'Игра окончена',
                       style: TextStyle(fontSize: 20, color: Colors.redAccent),
                     ),
+                    if (_gameOverReason.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      Text(_gameOverReason),
+                    ],
                     const SizedBox(height: 8),
                     ElevatedButton(
                       onPressed: () {
@@ -307,5 +374,59 @@ class _SnakePainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _SnakePainter oldDelegate) {
     return oldDelegate.snake != snake || oldDelegate.foodTopLeft != foodTopLeft;
+  }
+}
+
+class _ExplosionPainter extends CustomPainter {
+  _ExplosionPainter({
+    required this.center,
+    required this.progress,
+    required this.boardWidth,
+    required this.boardHeight,
+  });
+
+  final Point<double> center;
+  final double progress;
+  final int boardWidth;
+  final int boardHeight;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final pixelWidth = size.width / boardWidth;
+    final pixelHeight = size.height / boardHeight;
+    final centerOffset = Offset(
+      center.x * pixelWidth,
+      center.y * pixelHeight,
+    );
+
+    final mainRadius = (2 + progress * 12) * pixelWidth;
+    final alpha = (1 - progress).clamp(0.0, 1.0);
+    final corePaint = Paint()
+      ..color = Colors.deepOrangeAccent.withValues(alpha: alpha)
+      ..style = PaintingStyle.fill;
+    final ringPaint = Paint()
+      ..color = Colors.amber.withValues(alpha: alpha)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2;
+
+    canvas.drawCircle(centerOffset, mainRadius * 0.7, corePaint);
+    canvas.drawCircle(centerOffset, mainRadius, ringPaint);
+
+    final sparkPaint = Paint()..color = Colors.orange.withValues(alpha: alpha);
+    const sparks = 10;
+    for (int i = 0; i < sparks; i++) {
+      final angle = (pi * 2 / sparks) * i;
+      final distance = mainRadius + (progress * 5 * pixelWidth);
+      final spark = Offset(
+        centerOffset.dx + cos(angle) * distance,
+        centerOffset.dy + sin(angle) * distance,
+      );
+      canvas.drawCircle(spark, 1.6 * pixelWidth, sparkPaint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _ExplosionPainter oldDelegate) {
+    return oldDelegate.progress != progress || oldDelegate.center != center;
   }
 }

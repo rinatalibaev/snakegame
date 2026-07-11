@@ -343,9 +343,10 @@ class _SnakePainter extends CustomPainter {
     final pixelHeight = size.height / boardHeight;
 
     final snakePaint = Paint()..color = Colors.greenAccent;
+    final snakeHeadPaint = Paint()..color = Colors.yellowAccent;
     final foodPaint = Paint()..color = Colors.orangeAccent;
 
-    for (final segment in snake) {
+    for (final segment in snake.skip(1)) {
       canvas.drawRect(
         Rect.fromLTWH(
           segment.x * pixelWidth,
@@ -354,6 +355,19 @@ class _SnakePainter extends CustomPainter {
           pixelHeight,
         ),
         snakePaint,
+      );
+    }
+
+    if (snake.isNotEmpty) {
+      final head = snake.first;
+      canvas.drawRect(
+        Rect.fromLTWH(
+          (head.x - 1) * pixelWidth,
+          (head.y - 1) * pixelHeight,
+          pixelWidth * 3,
+          pixelHeight * 3,
+        ),
+        snakeHeadPaint,
       );
     }
 
